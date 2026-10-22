@@ -60,7 +60,7 @@ def segment_cell(
             segmentation_results = segment_single_cell(
                 cells.get_cell(i), footprint, config
             )
-            cells_array.append(*segmentation_results)
+            cells_array.extend(segmentation_results)
         else:
             cells_array.append(cells.get_cell(i))
 

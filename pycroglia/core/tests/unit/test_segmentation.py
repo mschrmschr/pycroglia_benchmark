@@ -84,6 +84,29 @@ def test_segment_cell_small_cell_not_split():
     assert segments[0][1, 1, 1] == 1
 
 
+def test_segment_cell_large_cell_split_into_several():
+    """Test segment_cell keeps every piece when a large cell is split.
+
+    A single 2x2x8 block above cut_off_size is split by the GMM into two pieces
+    (one eroded nucleus -> 2 clusters). Before the fix, segment_cell called
+    list.append(*pieces), which raised TypeError for more than one piece.
+
+    Asserts:
+        Two segments are returned and together they cover the input block.
+    """
+    np.random.seed(0)
+    img = np.zeros((2, 2, 8), dtype=np.uint8)
+    img[:, :, :] = 1
+    cells = LabeledCells(img, SkimageImgLabeling(SkimageCellConnectivity.FACES))
+    config = SegmentationConfig(
+        cut_off_size=1, min_size=1, connectivity=SkimageCellConnectivity.FACES
+    )
+    footprint = Rectangle3DFootprint(x=0, y=0, z=0)
+    segments = segment_cell(cells, footprint, config)
+    assert len(segments) == 2
+    assert int(sum(np.sum(seg) for seg in segments)) == int(img.sum())
+
+
 def test_segment_single_cell_split():
     """Test segment_single_cell splits a large cell into multiple segments.
 

@@ -10,6 +10,15 @@
 
 Originally based on the MATLAB tool **CellSelect-3DMorph**, Pycroglia reconstructs individual cells voxel-by-voxel and extracts quantitative morphological descriptors. It is built with a robust, extensible Python architecture and supports both a **PyQt6 graphical interface** and a **library mode** for automated/scripted workflows.
 
+> **Fork note.** This is a fork of [CGK-Laboratory/pycroglia](https://github.com/CGK-Laboratory/pycroglia) v1.0.4,
+> modified by Marie-Kristin Schreiber (MIT licence and copyright of the original unchanged). Changes:
+> 1. `core/segmentation.py::segment_cell`: `extend` instead of `append(*...)`, so splitting an object into
+>    more than one piece no longer raises `TypeError` (regression test in `test_segmentation.py`).
+> 2. `core/connection.py::connect_points_along_path`: the same voxels (every voxel on a shortest 26-connected
+>    path) computed with a breadth-first search on the skeleton graph instead of one whole-volume convolution
+>    per path step, which took hours to days per cell in branch analysis. The original is kept as
+>    `_connect_points_along_path_reference`; `test_connection.py` checks that both give identical masks.
+
 ---
 
 ## Features

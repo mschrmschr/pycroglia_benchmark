@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from numpy.typing import NDArray
 from scipy.ndimage import convolve
+from scipy.sparse import coo_matrix, csr_matrix
+from scipy.sparse.csgraph import shortest_path
 import numpy as np
 
 
@@ -17,8 +19,86 @@ class Point:
 CUBE = np.ones((3, 3, 3))
 
 
+def _skeleton_graph(img: NDArray) -> tuple[NDArray, NDArray, csr_matrix]:
+    """26-connected graph of the foreground voxels: (coords (N, 3), index volume, CSR adjacency)."""
+    coords = np.argwhere(img.astype(bool))
+    index = np.full(img.shape, -1, dtype=np.int64)
+    index[tuple(coords.T)] = np.arange(coords.shape[0])
+    shape = np.array(img.shape)
+    rows, cols = [], []
+    for off in [
+        (dz, dy, dx)
+        for dz in (-1, 0, 1)
+        for dy in (-1, 0, 1)
+        for dx in (-1, 0, 1)
+        if (dz, dy, dx) > (0, 0, 0)
+    ]:
+        nb = coords + np.array(off)
+        ok = np.all((nb >= 0) & (nb < shape), axis=1)
+        tgt = index[tuple(nb[ok].T)]
+        keep = tgt >= 0
+        rows.append(np.flatnonzero(ok)[keep])
+        cols.append(tgt[keep])
+    r, c = np.concatenate(rows), np.concatenate(cols)
+    n = coords.shape[0]
+    graph = coo_matrix((np.ones(r.size), (r, c)), shape=(n, n)).tocsr()
+    return coords, index, graph
+
+
 def connect_points_along_path(img: NDArray, start: Point, end: Point) -> NDArray:
     """
+    Compute the shortest 3D path connecting two voxels within a binary skeleton mask.
+
+    Same result as the original two-front convolution BFS (kept as
+    `_connect_points_along_path_reference`), computed as a breadth-first search on the
+    26-connected graph of the foreground voxels: the returned voxels are those `v` with
+    `d(start, v) + d(v, end) == d(start, end)`, i.e. every voxel on some shortest path.
+    The original convolves the whole volume once per path step, which takes hours on large
+    cells; this version is linear in the number of foreground voxels.
+
+    Args:
+        img (NDArray):
+            3D binary array of shape `(Z, Y, X)`. Foreground voxels (path-eligible)
+            must have value `True`.
+        start (Point):
+            Starting voxel coordinates as `(x, y, z)`. Must lie inside the foreground.
+        end (Point):
+            Ending voxel coordinates as `(x, y, z)`. Must lie inside the foreground.
+
+    Returns:
+        NDArray:
+            A 3D uint8 mask of the same shape as `img`, where `1` marks voxels on a
+            shortest connection between `start` and `end`.
+
+    Raises:
+        ValueError:
+            If no continuous path of foreground voxels connects `start` and `end`.
+    """
+    assert img.ndim == 3, "Input must be 3D"
+    assert img[start.z, start.y, start.x], "Start point must be inside skeleton"
+    assert img[end.z, end.y, end.x], "End point must be inside skeleton"
+
+    coords, index, graph = _skeleton_graph(img)
+    i_start = int(index[start.z, start.y, start.x])
+    i_end = int(index[end.z, end.y, end.x])
+    d_start, d_end = shortest_path(
+        graph, method="D", directed=False, unweighted=True, indices=[i_start, i_end]
+    )
+    n = d_start[i_end]
+    if not np.isfinite(n):
+        raise ValueError("No path found between points.")
+    on_path = np.isfinite(d_start) & np.isfinite(d_end) & (d_start + d_end == n)
+    mask = np.zeros(img.shape, dtype=np.uint8)
+    mask[tuple(coords[on_path].T)] = 1
+    return mask
+
+
+def _connect_points_along_path_reference(
+    img: NDArray, start: Point, end: Point
+) -> NDArray:
+    """
+    Original implementation (pycroglia v1.0.4), kept as the reference for the tests.
+
     Compute the shortest 3D path connecting two voxels within a binary skeleton mask.
 
     This function performs a two-front **breadth-first search (BFS)** expansion

@@ -1,6 +1,65 @@
 import numpy as np
 import pytest
-from pycroglia.core.connection import connect_points_along_path, Point
+from skimage.morphology import skeletonize
+from pycroglia.core.connection import (
+    connect_points_along_path,
+    _connect_points_along_path_reference,
+    Point,
+)
+
+
+def _same_as_reference(vol, start, end):
+    """Both implementations give the same mask, or both raise the same ValueError."""
+    try:
+        ref = _connect_points_along_path_reference(vol, start, end)
+    except ValueError as exc:
+        with pytest.raises(ValueError, match=str(exc)):
+            connect_points_along_path(vol, start, end)
+        return "no path"
+    new = connect_points_along_path(vol, start, end)
+    assert new.dtype == ref.dtype
+    np.testing.assert_array_equal(new, ref)
+    return "path"
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_equals_reference_random_volumes(seed):
+    """Random foreground (many loops, ties between shortest paths, disconnected parts):
+    the graph BFS returns exactly the reference mask for random start / end pairs."""
+    rng = np.random.default_rng(seed)
+    vol = rng.random((10, 14, 14)) < 0.3
+    fg = np.argwhere(vol)
+    outcomes = set()
+    for _ in range(15):
+        s, e = fg[rng.integers(len(fg), size=2)]
+        outcomes.add(
+            _same_as_reference(
+                vol, Point(z=s[0], y=s[1], x=s[2]), Point(z=e[0], y=e[1], x=e[2])
+            )
+        )
+    assert "path" in outcomes
+
+
+def test_equals_reference_skeleton():
+    """Skeleton of a branched object (the case branch analysis uses): every endpoint to one centre voxel."""
+    vol = np.zeros((9, 40, 40), dtype=bool)
+    vol[3:6, 18:22, 2:38] = True
+    vol[3:6, 2:38, 18:22] = True
+    vol[2:7, 5:9, 5:35] = True
+    vol[2:7, 5:35, 30:34] = True
+    skel = skeletonize(vol)
+    pts = np.argwhere(skel)
+    centre = pts[np.argmin(np.abs(pts - pts.mean(axis=0)).sum(axis=1))]
+    end = Point(z=centre[0], y=centre[1], x=centre[2])
+    for p in pts[:: max(1, len(pts) // 25)]:
+        _same_as_reference(skel, Point(z=p[0], y=p[1], x=p[2]), end)
+
+
+def test_start_equals_end():
+    vol = np.zeros((3, 3, 3), dtype=bool)
+    vol[1, 1, 1] = vol[1, 1, 2] = True
+    p = Point(x=1, y=1, z=1)
+    assert _same_as_reference(vol, p, p) == "path"
 
 
 def test_path_not_found():
